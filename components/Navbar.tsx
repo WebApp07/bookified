@@ -3,17 +3,24 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-
+import {
+  SignedIn,
+  SignedOut,
+  SignInButton,
+  UserButton,
+  useUser,
+} from "@clerk/nextjs";
 import { cn } from "@/lib/utils";
 
 const navItems = [
   { label: "Library", href: "/" },
   { label: "Add New", href: "/books/new" },
-  //{ label: "Pricing", href: "/subscriptions" },
+  { label: "Pricing", href: "/subscriptions" },
 ];
 
 const Navbar = () => {
   const pathName = usePathname();
+  const { user } = useUser();
 
   return (
     <header className="w-full fixed z-50 bg-(--bg-primary)">
@@ -41,6 +48,22 @@ const Navbar = () => {
               </Link>
             );
           })}
+
+          <div className="flex gap-7.5 items-center">
+            <SignedOut>
+              <SignInButton mode="modal" />
+            </SignedOut>
+            <SignedIn>
+              <div className="nav-user-link">
+                <UserButton />
+                {user?.firstName && (
+                  <Link href="/subscriptions" className="nav-user-name">
+                    {user.firstName}
+                  </Link>
+                )}
+              </div>
+            </SignedIn>
+          </div>
         </nav>
       </div>
     </header>
