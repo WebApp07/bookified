@@ -1,113 +1,248 @@
-"use client"
+'use client';
 
-import { useState } from "react";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Upload, Image as ImageIcon, X } from "lucide-react";
+import React, { useState, useEffect } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { Upload, ImageIcon } from 'lucide-react';
+import { UploadSchema } from '@/lib/zod';
+import { BookUploadFormValues } from '@/types';
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+import { ACCEPTED_PDF_TYPES, ACCEPTED_IMAGE_TYPES, DEFAULT_VOICE } from '@/lib/constants';
+import FileUploader from './FileUploader';
+import VoiceSelector from './VoiceSelector';
+import LoadingOverlay from './LoadingOverlay';
+import {useAuth} from "@clerk/nextjs";
+import { toast } from 'sonner';
+import {checkBookExists, createBook, saveBookSegments} from "@/lib/actions/book.actions";
+import {useRouter} from "next/navigation";
+import {parsePDFFile} from "@/lib/utils";
+import {upload} from "@vercel/blob/client";
 
-const formSchema = z.object({
-  title: z.string().min(1, "Title is required"),
-  author: z.string().min(1, "Author is required"),
-  pdf: z.any().refine((file) => file, "PDF is required"),
-  cover: z.any().optional(),
-  voice: z.string().min(1, "Voice is required"),
-});
+const UploadForm = () => {
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isMounted, setIsMounted] = useState(false);
+  const { userId } = useAuth();
+  const router = useRouter()
 
-export const LoadingOverlay = () => (
-  <div className="loading-wrapper">
-    <div className="loading-shadow-wrapper">
-      <div className="loading-shadow">
-        <div className="loading-animation">⏳</div>
-        <p className="loading-title">Synthesizing your book...</p>
-      </div>
-    </div>
-  </div>
-);
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
 
-export const UploadForm = () => {
-  const [isLoading, setIsLoading] = useState(false);
-  const form = useForm<z.infer<typeof formSchema>>({
-    resolver: zodResolver(formSchema),
+  const form = useForm<BookUploadFormValues>({
+    resolver: zodResolver(UploadSchema),
     defaultValues: {
-      title: "",
-      author: "",
-      voice: "",
+      title: '',
+      author: '',
+      persona: DEFAULT_VOICE,
+      pdfFile: undefined,
+      coverImage: undefined,
     },
   });
 
-  const onSubmit = (values: z.infer<typeof formSchema>) => {
-    setIsLoading(true);
-    console.log(values);
-    // Simulate loading
-    setTimeout(() => setIsLoading(false), 3000);
+  const onSubmit = async (data: BookUploadFormValues) => {
+    if(!userId) {
+      return toast.error("Please login to upload books");
+    }
+
+    setIsSubmitting(true);
+
+    // PostHog -> Track Book Uploads...
+
+    try {
+      const existsCheck = await checkBookExists(data.title);
+
+      if(existsCheck.exists && existsCheck.book) {
+        toast.info("Book with same title already exists.");
+        form.reset()
+        router.push(`/books/${existsCheck.book.slug}`)
+        return;
+      }
+
+      const fileTitle = data.title.replace(/\s+/g, '-').toLowerCase();
+      const pdfFile = data.pdfFile;
+
+      const parsedPDF = await parsePDFFile(pdfFile);
+
+      if(parsedPDF.content.length === 0) {
+        toast.error("Failed to parse PDF. Please try again with a different file.");
+        return;
+      }
+
+      const uploadedPdfBlob = await upload(fileTitle, pdfFile, {
+        access: 'public',
+        handleUploadUrl: '/api/upload',
+        contentType: 'application/pdf'
+      });
+
+      let coverUrl: string;
+
+      if(data.coverImage) {
+        const coverFile = data.coverImage;
+        const uploadedCoverBlob = await upload(`${fileTitle}_cover.png`, coverFile, {
+          access: 'public',
+          handleUploadUrl: '/api/upload',
+          contentType: coverFile.type
+        });
+        coverUrl = uploadedCoverBlob.url;
+      } else {
+        const response = await fetch(parsedPDF.cover)
+        const blob = await response.blob();
+
+        const uploadedCoverBlob = await upload(`${fileTitle}_cover.png`, blob, {
+          access: 'public',
+          handleUploadUrl: '/api/upload',
+          contentType: 'image/png'
+        });
+        coverUrl = uploadedCoverBlob.url;
+      }
+
+      const book = await createBook({
+        clerkId: userId,
+        title: data.title,
+        author: data.author,
+        persona: data.persona,
+        fileURL: uploadedPdfBlob.url,
+        fileBlobKey: uploadedPdfBlob.pathname,
+        coverURL: coverUrl,
+        fileSize: pdfFile.size,
+      });
+
+      if(!book.success) {
+        toast.error(book.error as string || "Failed to create book");
+        if ((book as any).isBillingError) {
+          router.push("/subscriptions");
+        }
+        return;
+      }
+
+      if(book.alreadyExists) {
+        toast.info("Book with same title already exists.");
+        form.reset()
+        router.push(`/books/${book.data.slug}`)
+        return;
+      }
+
+      const segments = await saveBookSegments(book.data._id, userId, parsedPDF.content);
+
+      if(!segments.success) {
+        toast.error("Failed to save book segments");
+        throw new Error("Failed to save book segments");
+      }
+
+      form.reset();
+      router.push('/');
+    } catch (error) {
+      console.error(error);
+
+      toast.error("Failed to upload book. Please try again later.");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
+  if (!isMounted) return null;
+
   return (
-    <>
-      {isLoading && <LoadingOverlay />}
-      <div className="new-book-wrapper">
-        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
-          {/* PDF Upload */}
-          <div className="space-y-2">
-            <Label className="form-label">Upload Book PDF</Label>
-            <div className="upload-dropzone">
-              <Input type="file" accept=".pdf" className="hidden" id="pdf-upload" onChange={(e) => form.setValue("pdf", e.target.files?.[0])} />
-              <Label htmlFor="pdf-upload" className="cursor-pointer flex flex-col items-center gap-2">
-                <Upload className="w-8 h-8 text-gray-400" />
-                <span className="text-gray-600">Click to upload PDF</span>
-                <span className="text-sm text-gray-400">PDF file (max 50MB)</span>
-              </Label>
-            </div>
-          </div>
+      <>
+        {isSubmitting && <LoadingOverlay />}
 
-          {/* Cover Image Upload */}
-          <div className="space-y-2">
-            <Label className="form-label">Upload Book Cover Image</Label>
-            <div className="upload-dropzone">
-              <Input type="file" accept="image/*" className="hidden" id="cover-upload" onChange={(e) => form.setValue("cover", e.target.files?.[0])} />
-              <Label htmlFor="cover-upload" className="cursor-pointer flex flex-col items-center gap-2">
-                <ImageIcon className="w-8 h-8 text-gray-400" />
-                <span className="text-gray-600">Click to upload cover image</span>
-                <span className="text-sm text-gray-400">Leave empty to auto-generate from PDF</span>
-              </Label>
-            </div>
-          </div>
+        <div className="new-book-wrapper">
+          <Form {...form}>
+            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
+              {/* 1. PDF File Upload */}
+              <FileUploader
+                  control={form.control}
+                  name="pdfFile"
+                  label="Book PDF File"
+                  acceptTypes={ACCEPTED_PDF_TYPES}
+                  icon={Upload}
+                  placeholder="Click to upload PDF"
+                  hint="PDF file (max 50MB)"
+                  disabled={isSubmitting}
+              />
 
-          {/* Title Input */}
-          <div className="space-y-2">
-            <Label htmlFor="title" className="form-label">Title</Label>
-            <Input id="title" {...form.register("title")} className="form-input" placeholder="ex: Rich Dad Poor Dad" />
-          </div>
+              {/* 2. Cover Image Upload */}
+              <FileUploader
+                  control={form.control}
+                  name="coverImage"
+                  label="Cover Image (Optional)"
+                  acceptTypes={ACCEPTED_IMAGE_TYPES}
+                  icon={ImageIcon}
+                  placeholder="Click to upload cover image"
+                  hint="Leave empty to auto-generate from PDF"
+                  disabled={isSubmitting}
+              />
 
-          {/* Author Input */}
-          <div className="space-y-2">
-            <Label htmlFor="author" className="form-label">Author Name</Label>
-            <Input id="author" {...form.register("author")} className="form-input" placeholder="ex: Robert Kiyosaki" />
-          </div>
+              {/* 3. Title Input */}
+              <FormField
+                  control={form.control}
+                  name="title"
+                  render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="form-label">Title</FormLabel>
+                        <FormControl>
+                          <Input
+                              className="form-input"
+                              placeholder="ex: Rich Dad Poor Dad"
+                              {...field}
+                              disabled={isSubmitting}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                  )}
+              />
 
-          {/* Voice Selector */}
-          <div className="space-y-2">
-            <Label className="form-label">Choose Assistant Voice</Label>
-            <RadioGroup onValueChange={(value) => form.setValue("voice", value)} className="grid grid-cols-2 gap-4">
-              {["Dave", "Daniel", "Chris", "Rachel", "Sarah"].map((voice) => (
-                <div key={voice} className={`voice-selector-option ${form.watch("voice") === voice ? "voice-selector-option-selected" : ""}`}>
-                  <RadioGroupItem value={voice} id={voice} className="hidden" />
-                  <Label htmlFor={voice} className="cursor-pointer w-full text-center py-4">{voice}</Label>
-                </div>
-              ))}
-            </RadioGroup>
-          </div>
+              {/* 4. Author Input */}
+              <FormField
+                  control={form.control}
+                  name="author"
+                  render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="form-label">Author Name</FormLabel>
+                        <FormControl>
+                          <Input
+                              className="form-input"
+                              placeholder="ex: Robert Kiyosaki"
+                              {...field}
+                              disabled={isSubmitting}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                  )}
+              />
 
-          <Button type="submit" className="form-btn">
-            Begin Synthesis
-          </Button>
-        </form>
-      </div>
-    </>
+              {/* 5. Voice Selector */}
+              <FormField
+                  control={form.control}
+                  name="persona"
+                  render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="form-label">Choose Assistant Voice</FormLabel>
+                        <FormControl>
+                          <VoiceSelector
+                              value={field.value}
+                              onChange={field.onChange}
+                              disabled={isSubmitting}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                  )}
+              />
+
+              {/* 6. Submit Button */}
+              <Button type="submit" className="form-btn" disabled={isSubmitting}>
+                Begin Synthesis
+              </Button>
+            </form>
+          </Form>
+        </div>
+      </>
   );
 };
+
+export default UploadForm;

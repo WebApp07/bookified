@@ -4,6 +4,7 @@ import {
   ClerkProvider,
 } from "@clerk/nextjs";
 import { shadcn } from "@clerk/ui/themes";
+import { Toaster } from 'sonner';
 import "./globals.css";
 import Navbar from "@/components/Navbar";
 
@@ -44,6 +45,7 @@ export default function RootLayout({
         <body className="min-h-full flex flex-col">
           <Navbar />
           {children}
+          <Toaster richColors closeButton position="top-right" />
         </body>
       </html>
     </ClerkProvider>
