@@ -29,7 +29,7 @@ export const checkBookExists = async (title: string) => {
     } catch (e) {
         console.error('Error checking book exists', e);
         return {
-            exists: false, error: e
+            exists: false, error: e instanceof Error ? e.message : String(e)
         }
     }
 }
@@ -61,7 +61,7 @@ export const createBook = async (data: CreateBook) => {
         console.error("Error creating a book", e)
         return {
             success: false,
-            error: e
+            error: e instanceof Error ? e.message : String(e)
         }
     }
 }
@@ -91,7 +91,7 @@ export const saveBookSegments = async (bookId: string, clerkId: string, segments
 
         return {
             success: false,
-            error: e,
+            error: e instanceof Error ? e.message : String(e),
         }
     }
 }

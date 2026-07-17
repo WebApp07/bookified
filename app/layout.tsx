@@ -1,53 +1,45 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Serif, Mona_Sans } from "next/font/google";
-import {
-  ClerkProvider,
-} from "@clerk/nextjs";
-import { shadcn } from "@clerk/ui/themes";
-import { Toaster } from 'sonner';
-import "./globals.css";
+import { IBM_Plex_Serif, Mona_Sans} from "next/font/google";
+import { ClerkProvider } from "@clerk/nextjs";
+
 import Navbar from "@/components/Navbar";
+import "./globals.css";
+import Toaster from "@/components/ToasterProvider";
 
 const ibmPlexSerif = IBM_Plex_Serif({
   variable: "--font-ibm-plex-serif",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  display: "swap",
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  display: 'swap'
 });
 
 const monaSans = Mona_Sans({
-  variable: "--font-mona-sans",
-  subsets: ["latin"],
-  display: "swap",
-});
+  variable: '--font-mona-sans',
+  subsets: ['latin'],
+  display: 'swap'
+})
 
 export const metadata: Metadata = {
   title: "Bookified",
-  description:
-    "Transform your books into interactive AI conversations. Upload PDFs, and chat with your books using voice.",
+  description: "Transform your books into interactive AI conversations. Upload PDFs, and chat with your books using voice.",
 };
 
 export default function RootLayout({
-  children,
-}: Readonly<{
+                                     children,
+                                   }: Readonly<{
   children: React.ReactNode;
 }>) {
   return (
-    <ClerkProvider
-      appearance={{
-        theme: shadcn,
-      }}
-    >
-      <html
-        lang="en"
-        className={`${ibmPlexSerif.variable} ${monaSans.variable} relative font-sans antialiased`}
-      >
-        <body className="min-h-full flex flex-col">
-          <Navbar />
-          {children}
-          <Toaster richColors closeButton position="top-right" />
+      <ClerkProvider>
+        <html lang="en">
+        <body
+            className={`${ibmPlexSerif.variable} ${monaSans.variable} relative font-sans antialiased`}
+        >
+        <Navbar />
+        {children}
+        <Toaster />
         </body>
-      </html>
-    </ClerkProvider>
+        </html>
+      </ClerkProvider>
   );
 }
